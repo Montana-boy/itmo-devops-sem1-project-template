@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
@@ -53,6 +54,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/prices", uploadPrices(db))
+	mux.HandleFunc("GET /api/v0/prices", downloadPrices(db))
 	server := &http.Server{Addr: "127.0.0.1:8080", Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
@@ -60,6 +62,61 @@ func main() {
 	}
 	log.Print("listening on ", server.Addr)
 	log.Fatal(server.Serve(listener))
+}
+
+func downloadPrices(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var archive bytes.Buffer
+		if err := writePricesZIP(db, r, &archive); err != nil {
+			log.Printf("export prices: %v", err)
+			http.Error(w, "could not export prices", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="prices.zip"`)
+		if _, err := archive.WriteTo(w); err != nil {
+			log.Printf("send prices archive: %v", err)
+		}
+	}
+}
+
+func writePricesZIP(db *sql.DB, r *http.Request, dst io.Writer) error {
+	rows, err := db.QueryContext(r.Context(), `
+		SELECT id, name, category, price, to_char(create_date, 'YYYY-MM-DD')
+		FROM prices`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	archive := zip.NewWriter(dst)
+	entry, err := archive.Create("data.csv")
+	if err != nil {
+		return err
+	}
+
+	output := csv.NewWriter(entry)
+	if err := output.Write(priceColumns); err != nil {
+		return err
+	}
+	var row [5]string
+	for rows.Next() {
+		if err := rows.Scan(&row[0], &row[1], &row[2], &row[3], &row[4]); err != nil {
+			return err
+		}
+		if err := output.Write(row[:]); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	output.Flush()
+	if err := output.Error(); err != nil {
+		return err
+	}
+	return archive.Close()
 }
 
 func uploadPrices(db *sql.DB) http.HandlerFunc {
