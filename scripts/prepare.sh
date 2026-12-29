@@ -4,7 +4,7 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 go mod download
 
-# PostgreSQL is provisioned separately (manually or by GitHub Actions).
+# Локально PostgreSQL запускаем вручную, в CI его поднимает GitHub Actions.
 export PGHOST="${POSTGRES_HOST:-localhost}"
 export PGPORT="${POSTGRES_PORT:-5432}"
 export PGDATABASE="${POSTGRES_DB:-project-sem-1}"
